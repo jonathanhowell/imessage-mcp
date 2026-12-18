@@ -380,16 +380,21 @@ const createServer = ({ messages, contacts }: ServerState) => {
 
   server.tool(
     "search_contacts",
-    "Search for contacts by first name and optional last name. Use this FIRST when searching for messages from a specific person - it returns the phone number that can be used as the 'handle' parameter in 'search_messages'. Example: search for firstName='John' lastName='Smith' to get his phone number, then use that phone number in search_messages. If lastName is omitted, searches across all name fields. CRITICAL: Results are paginated - for complete contact search results, check 'hasMore' field and use 'offset' parameter until hasMore=false. If the Contacts databases cannot be read, returns {status: 'contacts_unavailable', message}; message tools keep working.",
+    "Search for contacts by first name and optional last name. Use this FIRST when searching for messages from a specific person - it returns the phone number that can be used as the 'handle' parameter in 'search_messages'. Example: search for firstName='John' lastName='Smith' to get his phone number, then use that phone number in search_messages. If lastName is omitted, searches across all name fields. CRITICAL: Results are paginated - for complete contact search results, check 'hasMore' field and use 'offset' parameter until hasMore=false. If the Contacts databases cannot be read (no Full Disk Access and no IMESSAGE_CONTACTS_DIR snapshot), returns {status: 'contacts_unavailable', message}; message tools keep working.",
     SearchContactsSchema.shape,
-    handler("Error searching contacts", (args) =>
-      searchContactsByName(
-        contacts.acquire(),
-        args.firstName,
-        args.lastName,
-        args.limit,
-        args.offset,
-      )),
+    handler(
+      "Error searching contacts",
+      (args) =>
+        contacts.withDatabases((dbs) =>
+          searchContactsByName(
+            dbs,
+            args.firstName,
+            args.lastName,
+            args.limit,
+            args.offset,
+          )
+        ),
+    ),
   );
 
   return server;
@@ -408,7 +413,6 @@ export const main = async (): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
     state.messages.close();
-    state.contacts.close();
     Deno.exit(0);
   };
   transport.onclose = shutdown;

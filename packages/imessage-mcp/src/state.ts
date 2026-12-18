@@ -40,11 +40,11 @@ export const isUnavailableError = (
 ): error is UnavailableError =>
   error instanceof Error && "unavailable" in error;
 
-const FDA_HINT =
+const fdaHint = (envVar: string): string =>
   "This is usually a missing Full Disk Access grant for the process that " +
   "launched the server — a LaunchAgent does not inherit the terminal's " +
   `grant. Grant Full Disk Access to ${Deno.execPath()} (System Settings > ` +
-  "Privacy & Security > Full Disk Access), or point IMESSAGE_DB_PATH at a " +
+  `Privacy & Security > Full Disk Access), or point ${envVar} at a ` +
   "snapshot readable without it.";
 
 /**
@@ -52,7 +52,11 @@ const FDA_HINT =
  * macOS reports even stat() on a protected path as "Operation not
  * permitted", so a missing file and a missing grant can be told apart.
  */
-export const explainOpenError = (error: unknown, path: string): string => {
+export const explainOpenError = (
+  error: unknown,
+  path: string,
+  envVar = "IMESSAGE_DB_PATH",
+): string => {
   const cause = errorText(error);
   if (error instanceof Deno.errors.NotCapable) {
     return `cannot open ${path} (${cause}). The Deno permission flags do ` +
@@ -65,7 +69,7 @@ export const explainOpenError = (error: unknown, path: string): string => {
       return `cannot open ${path} (${cause}). The file does not exist.`;
     }
   }
-  return `cannot open ${path} (${cause}). ${FDA_HINT}`;
+  return `cannot open ${path} (${cause}). ${fdaHint(envVar)}`;
 };
 
 export type DbMode = "live" | "snapshot";
@@ -331,38 +335,42 @@ export const createMessagesState = (
   };
 };
 
-/** Lazily opened handles on every AddressBook database. */
+/**
+ * Read-only access to every AddressBook database.
+ *
+ * Like live Messages access, the databases are opened for each call and
+ * closed afterwards. They are small, and a snapshot of them (see
+ * `IMESSAGE_CONTACTS_DIR`) may be replaced by rename: a handle held across
+ * calls would keep reading the old, unlinked file.
+ */
 export interface ContactsState {
-  acquire(): Database[];
-  close(): void;
+  /**
+   * Runs `fn` with every AddressBook database open, or throws an
+   * {@link UnavailableError} (`contacts_unavailable`). `fn` is synchronous so
+   * the handles are never held across an await.
+   */
+  withDatabases<T>(fn: (dbs: Database[]) => T): T;
 }
 
-export const createContactsState = (): ContactsState => {
-  let dbs: Database[] | null = null;
-
-  return {
-    acquire() {
-      if (dbs) return dbs;
-      let path = getContactsSourcesPath();
-      const opened: Database[] = [];
+export const createContactsState = (): ContactsState => ({
+  withDatabases(fn) {
+    let path = getContactsSourcesPath();
+    const opened: Database[] = [];
+    try {
       try {
         for (path of findContactsDatabasePaths()) {
           opened.push(new Database(path, { readonly: true }));
         }
       } catch (error) {
-        for (const db of opened) db.close();
         throw createUnavailableError({
           status: "contacts_unavailable",
-          message: explainOpenError(error, path),
+          message: explainOpenError(error, path, "IMESSAGE_CONTACTS_DIR"),
           path,
         });
       }
-      dbs = opened;
-      return dbs;
-    },
-    close() {
-      for (const db of dbs ?? []) db.close();
-      dbs = null;
-    },
-  };
-};
+      return fn(opened);
+    } finally {
+      for (const db of opened) db.close();
+    }
+  },
+});

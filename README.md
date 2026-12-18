@@ -21,7 +21,7 @@ A Deno monorepo containing packages for iMessage access on macOS:
 - macOS (iMessage is only available on macOS)
 - Deno 2.x or later
 - Read access to `~/Library/Messages/chat.db`, or to a custom database configured with `IMESSAGE_DB_PATH`
-- Read access to `~/Library/Application Support/AddressBook/` (for contacts search)
+- Read access to `~/Library/Application Support/AddressBook/` (for contacts search), or to a custom `Sources` directory configured with `IMESSAGE_CONTACTS_DIR`
 
 ## Packages
 
@@ -101,6 +101,8 @@ Set `IMESSAGE_DB_PATH` to open a read-only SQLite database at another location, 
   }
 }
 ```
+
+Set `IMESSAGE_CONTACTS_DIR` in the same way to read contacts from a snapshot of the AddressBook `Sources` directory (laid out as `<dir>/<source-id>/AddressBook-v22.abcddb`) instead of `~/Library/Application Support/AddressBook/Sources`, and add it to `--allow-env`. The contacts databases are opened read-only for each `search_contacts` call and closed afterwards, so a snapshot that is replaced by rename is picked up on the next call.
 
 The process needs read access to the custom file. If Deno does not have permission to read `IMESSAGE_DB_PATH`, or the variable is empty or unset, the library uses `~/Library/Messages/chat.db` without prompting for environment access. The same applies to the other `IMESSAGE_*` variables: any that are not granted fall back to their defaults. The SQLite and cache variables in the list are read by `@db/sqlite` to locate its native library; without them the server cannot start. This narrow grant gives live mode only. Snapshot mode and `get_attachment` also need `--allow-write`, `--allow-run` and the variables they use (`IMESSAGE_DB_MODE`, `IMESSAGE_SNAPSHOT_DIR`, `IMESSAGE_SNAPSHOT_TIMEOUT_SECONDS`, `TMPDIR`), or simply `--allow-env`.
 
@@ -259,15 +261,16 @@ This metadata helps you:
 
 ### Configuration
 
-| Environment variable                | Default                      | Purpose                                                                                                    |
-| ----------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `IMESSAGE_DB_PATH`                  | `~/Library/Messages/chat.db` | Messages database to read. Point it at a snapshot so a process without Full Disk Access can read messages. |
-| `IMESSAGE_DB_MODE`                  | `live`                       | `live` reads the database directly. `snapshot` reads a private copy made at startup (see below).           |
-| `IMESSAGE_SNAPSHOT_DIR`             | `$TMPDIR/imessage-mcp`       | Where snapshot mode writes its copies.                                                                     |
-| `IMESSAGE_SNAPSHOT_TIMEOUT_SECONDS` | `120`                        | Deadline for building a snapshot before it is abandoned.                                                   |
+| Environment variable                | Default                                             | Purpose                                                                                                                                  |
+| ----------------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `IMESSAGE_DB_PATH`                  | `~/Library/Messages/chat.db`                        | Messages database to read. Point it at a snapshot so a process without Full Disk Access can read messages.                               |
+| `IMESSAGE_CONTACTS_DIR`             | `~/Library/Application Support/AddressBook/Sources` | AddressBook `Sources` directory to read contacts from. Point it at a snapshot so a process without Full Disk Access can search contacts. |
+| `IMESSAGE_DB_MODE`                  | `live`                                              | `live` reads the database directly. `snapshot` reads a private copy made at startup (see below).                                         |
+| `IMESSAGE_SNAPSHOT_DIR`             | `$TMPDIR/imessage-mcp`                              | Where snapshot mode writes its copies.                                                                                                   |
+| `IMESSAGE_SNAPSHOT_TIMEOUT_SECONDS` | `120`                                               | Deadline for building a snapshot before it is abandoned.                                                                                 |
 
-Set and non-empty values win (a leading `~/` in `IMESSAGE_DB_PATH` is
-expanded). The resolved path is logged at startup and included in
+Set and non-empty values win (a leading `~/` in `IMESSAGE_DB_PATH` and
+`IMESSAGE_CONTACTS_DIR` is expanded). The resolved path is logged at startup and included in
 `db_unavailable` errors.
 
 ### Live and snapshot modes
@@ -350,7 +353,8 @@ process exiting:
 ```
 
 `search_contacts` reports `contacts_unavailable` in the same way, and the
-message tools keep working.
+message tools keep working. Set `IMESSAGE_CONTACTS_DIR` to a snapshot of the
+AddressBook `Sources` directory to search contacts without Full Disk Access.
 
 The usual cause is Full Disk Access (FDA). macOS grants FDA to the app that
 launched the process (for example, your terminal), so a server started from a

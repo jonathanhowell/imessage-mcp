@@ -2,6 +2,7 @@ import { Database } from "@db/sqlite";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import type { ContactInfo, PaginatedResult } from "./types.ts";
+import { readEnv } from "./messages.ts";
 
 /**
  * Internal interface for the JOIN query results.
@@ -16,11 +17,27 @@ interface ContactHandleRow {
 }
 
 /**
- * Returns the directory holding one AddressBook database per contacts source.
- * @returns Absolute path of the AddressBook `Sources` directory
+ * Returns the directory holding one AddressBook database per contacts source:
+ * the `IMESSAGE_CONTACTS_DIR` environment variable when it is set, non-empty
+ * and readable under the granted permissions (a leading `~/` is expanded),
+ * otherwise `~/Library/Application Support/AddressBook/Sources`.
+ * @returns Path of the AddressBook `Sources` directory
  */
-export const getContactsSourcesPath = (): string =>
-  join(homedir(), "Library", "Application Support", "AddressBook", "Sources");
+export const getContactsSourcesPath = (): string => {
+  const override = readEnv("IMESSAGE_CONTACTS_DIR")?.trim();
+  if (override) {
+    return override === "~" || override.startsWith("~/")
+      ? join(homedir(), override.slice(1))
+      : override;
+  }
+  return join(
+    homedir(),
+    "Library",
+    "Application Support",
+    "AddressBook",
+    "Sources",
+  );
+};
 
 /**
  * Lists the AddressBook database files present on the system.
